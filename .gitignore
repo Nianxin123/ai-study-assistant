@@ -1,0 +1,26 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 本地模型密钥（.env.example 需要保留）
+.env
+backend/.env
+
+# ---- 运行时数据 ----
+# 上传的原始文件、SQLite 数据库、模型设置都保存在这里
+backend/data/
+
+# ---- Node / 前端 ----
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# ---- 编辑器与系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
