@@ -19,6 +19,7 @@ import { api } from '../lib/api'
 import { clockTime, compactNumber, fileTypeName, formatNumber } from '../lib/format'
 
 const props = defineProps({
+  projectId: { type: String, default: '' },
   documents: { type: Array, default: () => [] },
   settings: { type: Object, default: () => ({}) },
 })
@@ -87,9 +88,14 @@ async function scrollToBottom(smooth = true) {
 }
 
 async function loadHistory() {
+  if (!props.projectId) {
+    messages.value = []
+    loadingHistory.value = false
+    return
+  }
   loadingHistory.value = true
   try {
-    const data = await api.getChatHistory()
+    const data = await api.getChatHistory(props.projectId)
     messages.value = data.messages || []
     await scrollToBottom(false)
   } catch (error) {
@@ -98,6 +104,19 @@ async function loadHistory() {
     loadingHistory.value = false
   }
 }
+
+watch(
+  () => props.projectId,
+  async (projectId, previous) => {
+    if (previous !== undefined && previous !== projectId) {
+      messages.value = []
+      sourceModal.value = null
+      clearArmed.value = false
+    }
+    await loadHistory()
+  },
+  { immediate: true },
+)
 
 async function send(question = null) {
   const text = (question ?? draft.value).trim()
@@ -118,10 +137,12 @@ async function send(question = null) {
   messages.value.push(optimistic)
   draft.value = ''
   sending.value = true
+  const projectAtSend = props.projectId
   await scrollToBottom()
 
   try {
-    const response = await api.chat(text)
+    const response = await api.chat(text, null, projectAtSend)
+    if (props.projectId !== projectAtSend) return
     messages.value.push(response)
     await scrollToBottom()
     if (response.mode === 'fallback') {
@@ -131,6 +152,7 @@ async function send(question = null) {
       })
     }
   } catch (error) {
+    if (props.projectId !== projectAtSend) return
     messages.value = messages.value.filter((message) => message.id !== optimistic.id)
     draft.value = text
     await nextTick()
@@ -172,7 +194,7 @@ async function handleClear() {
   window.clearTimeout(clearTimer)
   clearArmed.value = false
   try {
-    await api.clearChatHistory()
+    await api.clearChatHistory(props.projectId)
     messages.value = []
     sourceModal.value = null
     emit('toast', { message: '对话已清空。', type: 'success' })
@@ -192,7 +214,6 @@ function onGlobalKeydown(event) {
 }
 
 onMounted(() => {
-  loadHistory()
   window.addEventListener('keydown', onGlobalKeydown)
 })
 

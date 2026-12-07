@@ -1106,21 +1106,23 @@ days 数组必须恰好包含 {base_plan['days_count']} 项，顺序对应第 1 
         return None
 
 
-def _save_plan(plan: dict) -> dict:
+def _save_plan(plan: dict, project_id: str) -> dict:
     plan_id = uuid.uuid4().hex
     created_at = now_iso()
     plan["id"] = plan_id
+    plan["project_id"] = project_id
     plan["created_at"] = created_at
     with database() as conn:
         conn.execute(
             """
             INSERT INTO plans (
-                id, title, overview, start_date, days_count, generated_by,
-                source_doc_ids, plan_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, project_id, title, overview, start_date, days_count,
+                generated_by, source_doc_ids, plan_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 plan_id,
+                project_id,
                 plan["title"],
                 plan["overview"],
                 plan["start_date"],
@@ -1132,18 +1134,23 @@ def _save_plan(plan: dict) -> dict:
                 created_at,
             ),
         )
+        conn.execute(
+            "UPDATE projects SET updated_at = ? WHERE id = ?",
+            (created_at, project_id),
+        )
     return plan
 
 
 def generate_plan(
     *,
+    project_id: str,
     days_count: int = 7,
     start_date: str | None = None,
     document_ids: list[str] | None = None,
 ) -> dict:
     if days_count < 3 or days_count > 30:
         raise PlanError("学习计划天数需在 3 到 30 天之间。")
-    docs = get_documents_by_ids(document_ids)
+    docs = get_documents_by_ids(document_ids, project_id)
     if not docs:
         raise PlanError("请先上传至少一份资料，再生成学习计划。")
     docs = sorted(docs, key=lambda item: (item["created_at"], item["id"]))
@@ -1156,13 +1163,15 @@ def generate_plan(
         docs=docs, chunks=chunks, days_count=days_count, start=start
     )
     plan = _ai_plan(base_plan, docs, chunks) or base_plan
-    return _save_plan(plan)
+    return _save_plan(plan, project_id)
 
 
-def get_latest_plan() -> dict | None:
+def get_latest_plan(project_id: str) -> dict | None:
     with database() as conn:
         row = conn.execute(
-            "SELECT plan_json FROM plans ORDER BY updated_at DESC LIMIT 1"
+            "SELECT plan_json FROM plans WHERE project_id = ? "
+            "ORDER BY updated_at DESC LIMIT 1",
+            (project_id,),
         ).fetchone()
     if not row:
         return None

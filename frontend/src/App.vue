@@ -20,6 +20,8 @@ import { headerDate } from './lib/format'
 const ACCEPTED_EXTENSIONS = new Set(['pdf', 'docx', 'pptx', 'txt', 'md', 'markdown'])
 const MAX_FILE_SIZE = 50 * 1024 * 1024
 
+const projects = ref([])
+const currentProjectId = ref('')
 const documents = ref([])
 const stats = ref({ documents: 0, chars: 0, chunks: 0 })
 const plan = ref(null)
@@ -31,6 +33,7 @@ const settings = ref({
 })
 const activeTab = ref('plan')
 const initialLoading = ref(true)
+const contentLoading = ref(false)
 const uploading = ref(false)
 const uploadLabel = ref('正在解析资料')
 const updatingTaskId = ref(null)
@@ -47,25 +50,135 @@ const pageTitle = computed(() =>
 )
 const documentCount = computed(() => documents.value.length)
 const sidebarOpenState = computed(() => mobileSidebarOpen.value)
+const currentProject = computed(
+  () => projects.value.find((project) => project.id === currentProjectId.value) || null,
+)
+const currentProjectName = computed(() => currentProject.value?.name || '学习空间')
+const projectContentLoading = computed(
+  () => initialLoading.value || contentLoading.value,
+)
 
 onMounted(loadWorkspace)
+
+function rememberedProjectId() {
+  try {
+    return window.localStorage.getItem('zhiye.project')
+  } catch {
+    return null
+  }
+}
+
+function rememberProject(projectId) {
+  try {
+    window.localStorage.setItem('zhiye.project', projectId)
+  } catch {
+    // localStorage can be unavailable in private mode; selection still works.
+  }
+}
+
+async function refreshProjects() {
+  const data = await api.listProjects()
+  projects.value = data.projects || []
+}
+
+async function loadProjectContent(projectId) {
+  const [documentsData, planData] = await Promise.all([
+    api.listDocuments(projectId),
+    api.getPlan(projectId),
+  ])
+  documents.value = documentsData.documents || []
+  stats.value = documentsData.stats || { documents: 0, chars: 0, chunks: 0 }
+  plan.value = planData.plan || null
+}
 
 async function loadWorkspace() {
   initialLoading.value = true
   try {
-    const [documentsData, planData, settingsData] = await Promise.all([
-      api.listDocuments(),
-      api.getPlan(),
+    const [projectData, settingsData] = await Promise.all([
+      api.listProjects(),
       api.getSettings(),
     ])
-    documents.value = documentsData.documents || []
-    stats.value = documentsData.stats || { documents: 0, chars: 0, chunks: 0 }
-    plan.value = planData.plan || null
+    projects.value = projectData.projects || []
     settings.value = settingsData
+
+    if (!projects.value.length) {
+      // All projects were deleted; wait for the user to create one.
+      currentProjectId.value = ''
+      documents.value = []
+      stats.value = { documents: 0, chars: 0, chunks: 0 }
+      plan.value = null
+      return
+    }
+
+    const stored = rememberedProjectId()
+    const initial =
+      projects.value.find((project) => project.id === stored) || projects.value[0]
+    currentProjectId.value = initial.id
+    rememberProject(initial.id)
+    await loadProjectContent(initial.id)
   } catch (error) {
     notify({ message: error.message, type: 'error' })
   } finally {
     initialLoading.value = false
+  }
+}
+
+async function switchProject(project) {
+  if (!project || project.id === currentProjectId.value) return
+  currentProjectId.value = project.id
+  rememberProject(project.id)
+  contentLoading.value = true
+  try {
+    await loadProjectContent(project.id)
+  } catch (error) {
+    notify({ message: error.message, type: 'error' })
+  } finally {
+    contentLoading.value = false
+  }
+}
+
+async function createProject(name) {
+  try {
+    const data = await api.createProject(name)
+    projects.value = [...projects.value, data.project]
+    await switchProject(data.project)
+    refreshProjects().catch(() => {})
+    notify({
+      message: `已创建「${data.project.name}」，这个项目拥有独立的资料库与学习计划。`,
+      type: 'success',
+    })
+  } catch (error) {
+    notify({ message: error.message, type: 'error' })
+  }
+}
+
+async function deleteProject(project) {
+  try {
+    await api.deleteProject(project.id)
+  } catch (error) {
+    notify({ message: error.message, type: 'error' })
+    return
+  }
+
+  const wasCurrent = project.id === currentProjectId.value
+  notify({ message: `已删除「${project.name}」。`, type: 'success' })
+  try {
+    await refreshProjects()
+  } catch {
+    projects.value = projects.value.filter((item) => item.id !== project.id)
+  }
+
+  if (wasCurrent) {
+    const next = projects.value[0]
+    if (next) {
+      currentProjectId.value = ''
+      await switchProject(next)
+    } else {
+      currentProjectId.value = ''
+      documents.value = []
+      stats.value = { documents: 0, chars: 0, chunks: 0 }
+      plan.value = null
+    }
   }
 }
 
@@ -91,6 +204,10 @@ function switchTab(tab) {
 
 function requestFiles() {
   mobileSidebarOpen.value = false
+  if (!currentProjectId.value) {
+    notify({ message: '请先在左侧新建一个学习项目，再添加资料。', type: 'info' })
+    return
+  }
   fileInput.value?.click()
 }
 
@@ -126,13 +243,19 @@ async function handleFiles(files) {
 
   if (!accepted.length) return
 
+  const targetProjectId = currentProjectId.value
+  if (!targetProjectId) {
+    notify({ message: '还没有可用的学习项目，请先新建一个。', type: 'error' })
+    return
+  }
+
   uploading.value = true
   let succeeded = 0
   for (let index = 0; index < accepted.length; index += 1) {
     const file = accepted[index]
     uploadLabel.value = `正在解析 ${index + 1}/${accepted.length}`
     try {
-      await api.uploadDocument(file)
+      await api.uploadDocument(file, targetProjectId)
       succeeded += 1
     } catch (error) {
       notify({ message: `${file.name}：${error.message}`, type: 'error' })
@@ -142,9 +265,12 @@ async function handleFiles(files) {
   uploadLabel.value = '正在解析资料'
 
   try {
-    const data = await api.listDocuments()
-    documents.value = data.documents || []
-    stats.value = data.stats || { documents: 0, chars: 0, chunks: 0 }
+    await refreshProjects()
+    if (currentProjectId.value === targetProjectId) {
+      const data = await api.listDocuments(targetProjectId)
+      documents.value = data.documents || []
+      stats.value = data.stats || { documents: 0, chars: 0, chunks: 0 }
+    }
   } catch (error) {
     notify({ message: error.message, type: 'error' })
   }
@@ -170,12 +296,17 @@ async function deleteDocument(doc) {
       chunks: documents.value.reduce((sum, item) => sum + item.chunk_count, 0),
     }
     notify({ message: `已移除「${doc.title}」。`, type: 'success' })
+    refreshProjects().catch(() => {})
   } catch (error) {
     notify({ message: error.message, type: 'error' })
   }
 }
 
 function openPlanDialog() {
+  if (!currentProjectId.value) {
+    notify({ message: '请先在左侧新建一个学习项目。', type: 'error' })
+    return
+  }
   if (!documents.value.length) {
     notify({ message: '请先添加至少一份资料，再生成学习计划。', type: 'error' })
     return
@@ -188,12 +319,14 @@ async function generatePlan({ daysCount, startDate }) {
   generatingPlan.value = true
   try {
     const response = await api.generatePlan({
+      projectId: currentProjectId.value,
       daysCount,
       startDate,
     })
     plan.value = response.plan
     activeTab.value = 'plan'
     planDialogOpen.value = false
+    refreshProjects().catch(() => {})
     notify({
       message:
         response.plan.generated_by === 'llm'
@@ -244,6 +377,8 @@ function handleSidebarDrop(files) {
 <template>
   <div class="app-shell">
     <AppSidebar
+      :projects="projects"
+      :current-project-id="currentProjectId"
       :documents="documents"
       :stats="stats"
       :uploading="uploading"
@@ -253,6 +388,9 @@ function handleSidebarDrop(files) {
       @pick-files="requestFiles"
       @drop-files="handleSidebarDrop"
       @delete-document="deleteDocument"
+      @select-project="switchProject"
+      @create-project="createProject"
+      @delete-project="deleteProject"
       @open-settings="settingsOpen = true"
       @close-mobile="mobileSidebarOpen = false"
     />
@@ -281,6 +419,8 @@ function handleSidebarDrop(files) {
           <div class="page-heading">
             <div class="page-kicker">
               <span>MY STUDY SPACE</span>
+              <i></i>
+              <span class="kicker-project">{{ currentProjectName }}</span>
               <i></i>
               <span>{{ headerDate() }}</span>
             </div>
@@ -332,7 +472,7 @@ function handleSidebarDrop(files) {
           :plan="plan"
           :documents="documents"
           :stats="stats"
-          :loading="initialLoading"
+          :loading="projectContentLoading"
           :updating-task-id="updatingTaskId"
           @open-generator="openPlanDialog"
           @toggle-task="toggleTask"
@@ -343,6 +483,7 @@ function handleSidebarDrop(files) {
 
         <ChatView
           v-show="activeTab === 'chat'"
+          :project-id="currentProjectId"
           :documents="documents"
           :settings="settings"
           @open-settings="settingsOpen = true"
@@ -400,5 +541,13 @@ function handleSidebarDrop(files) {
   .sidebar-scrim {
     display: none;
   }
+}
+
+.kicker-project {
+  max-width: 160px;
+  overflow: hidden;
+  color: var(--accent-deep);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

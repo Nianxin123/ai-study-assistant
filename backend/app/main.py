@@ -43,6 +43,13 @@ from .planner import (
     plan_progress,
     toggle_task,
 )
+from .projects import (
+    ProjectError,
+    create_project as create_project_record,
+    delete_project,
+    list_projects,
+    resolve_project_id,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -75,7 +82,12 @@ app.add_middleware(
 )
 
 
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
 class PlanGenerateIn(BaseModel):
+    project_id: Optional[str] = None
     days_count: int = Field(default=7, ge=3, le=30)
     start_date: Optional[str] = None
     document_ids: Optional[list[str]] = None
@@ -86,6 +98,7 @@ class TaskUpdateIn(BaseModel):
 
 
 class ChatIn(BaseModel):
+    project_id: Optional[str] = None
     question: str = Field(min_length=1, max_length=3000)
     document_ids: Optional[list[str]] = None
 
@@ -97,6 +110,13 @@ class SettingsIn(BaseModel):
     temperature: Optional[float] = Field(default=None, ge=0, le=1)
 
 
+def _project_id(project_id: Optional[str]) -> str:
+    try:
+        return resolve_project_id(project_id)
+    except ProjectError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.get(f"{API_PREFIX}/health")
 def health():
     config = get_ai_config()
@@ -106,17 +126,51 @@ def health():
         "version": APP_VERSION,
         "ai_mode": "ai" if config.configured else "local",
         "model": config.model if config.configured else None,
+        "projects": len(list_projects()),
         "stats": document_stats(),
     }
 
 
+@app.get(f"{API_PREFIX}/projects")
+def projects():
+    return {"projects": list_projects()}
+
+
+@app.post(f"{API_PREFIX}/projects", status_code=201)
+def add_project(payload: ProjectIn):
+    try:
+        project = create_project_record(payload.name)
+    except ProjectError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"project": project}
+
+
+@app.delete(f"{API_PREFIX}/projects/{{project_id}}")
+def remove_project(project_id: str):
+    try:
+        if not delete_project(project_id):
+            raise HTTPException(status_code=404, detail="学习项目不存在或已被删除。")
+    except ProjectError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True}
+
+
 @app.get(f"{API_PREFIX}/documents")
-def documents():
-    return {"documents": list_documents(), "stats": document_stats()}
+def documents(project_id: Optional[str] = Query(default=None)):
+    pid = _project_id(project_id)
+    return {
+        "project_id": pid,
+        "documents": list_documents(pid),
+        "stats": document_stats(pid),
+    }
 
 
 @app.post(f"{API_PREFIX}/documents", status_code=201)
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(
+    file: UploadFile = File(...),
+    project_id: Optional[str] = Query(default=None),
+):
+    pid = _project_id(project_id)
     raw_name = file.filename or "未命名资料"
     original_name = Path(raw_name.replace("\\", "/")).name.strip()
     if not original_name:
@@ -171,6 +225,7 @@ async def upload_document(file: UploadFile = File(...)):
         parsed = parse_document(target, original_name)
         chunks = build_chunks(parsed)
         return ingest_document(
+            project_id=pid,
             doc_id=doc_id,
             stored_name=stored_name,
             original_name=original_name,
@@ -199,15 +254,17 @@ def remove_document(doc_id: str):
 
 
 @app.get(f"{API_PREFIX}/plan")
-def latest_plan():
-    return {"plan": get_latest_plan()}
+def latest_plan(project_id: Optional[str] = Query(default=None)):
+    return {"plan": get_latest_plan(_project_id(project_id))}
 
 
 @app.post(f"{API_PREFIX}/plan/generate")
 async def create_plan(payload: PlanGenerateIn):
+    pid = _project_id(payload.project_id)
     try:
         plan = await run_in_threadpool(
             generate_plan,
+            project_id=pid,
             days_count=payload.days_count,
             start_date=payload.start_date,
             document_ids=payload.document_ids,
@@ -233,8 +290,14 @@ def update_task(plan_id: str, task_id: str, payload: TaskUpdateIn):
 
 @app.post(f"{API_PREFIX}/chat")
 async def chat(payload: ChatIn):
+    pid = _project_id(payload.project_id)
     try:
-        return await run_in_threadpool(answer_question, payload.question, payload.document_ids)
+        return await run_in_threadpool(
+            answer_question,
+            payload.question,
+            payload.document_ids,
+            pid,
+        )
     except ChatError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -243,13 +306,16 @@ async def chat(payload: ChatIn):
 
 
 @app.get(f"{API_PREFIX}/chat/history")
-def chat_history(limit: int = Query(default=100, ge=1, le=300)):
-    return {"messages": get_history(limit)}
+def chat_history(
+    limit: int = Query(default=100, ge=1, le=300),
+    project_id: Optional[str] = Query(default=None),
+):
+    return {"messages": get_history(_project_id(project_id), limit)}
 
 
 @app.delete(f"{API_PREFIX}/chat/history")
-def remove_chat_history():
-    clear_history()
+def remove_chat_history(project_id: Optional[str] = Query(default=None)):
+    clear_history(_project_id(project_id))
     return {"ok": True}
 
 

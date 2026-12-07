@@ -45,7 +45,7 @@ Write-Step "启动后端：http://127.0.0.1:8000"
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
-    "`$Host.UI.RawUI.WindowTitle = '知页 · 后端'; Set-Location -LiteralPath '$backend'; & '$venvPython' -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
+    "`$Host.UI.RawUI.WindowTitle = '知页 · 后端'; Set-Location -LiteralPath '$backend'; & '$venvPython' -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload"
 )
 
 Start-Sleep -Seconds 2

@@ -31,30 +31,54 @@ async function request(path, options = {}) {
   return data
 }
 
+function projectQuery(projectId) {
+  return projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
+}
+
 export const api = {
-  listDocuments() {
-    return request('/documents')
+  listProjects() {
+    return request('/projects')
   },
 
-  uploadDocument(file) {
+  createProject(name) {
+    return request('/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    })
+  },
+
+  deleteProject(projectId) {
+    return request(`/projects/${projectId}`, { method: 'DELETE' })
+  },
+
+  listDocuments(projectId = null) {
+    return request(`/documents${projectQuery(projectId)}`)
+  },
+
+  uploadDocument(file, projectId = null) {
     const form = new FormData()
     form.append('file', file)
-    return request('/documents', { method: 'POST', body: form })
+    return request(`/documents${projectQuery(projectId)}`, {
+      method: 'POST',
+      body: form,
+    })
   },
 
   deleteDocument(docId) {
     return request(`/documents/${docId}`, { method: 'DELETE' })
   },
 
-  getPlan() {
-    return request('/plan')
+  getPlan(projectId = null) {
+    return request(`/plan${projectQuery(projectId)}`)
   },
 
-  generatePlan({ daysCount = 7, startDate = null, documentIds = null } = {}) {
+  generatePlan({ projectId = null, daysCount = 7, startDate = null, documentIds = null } = {}) {
     return request('/plan/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        project_id: projectId,
         days_count: daysCount,
         start_date: startDate,
         document_ids: documentIds,
@@ -70,20 +94,24 @@ export const api = {
     })
   },
 
-  chat(question, documentIds = null) {
+  chat(question, documentIds = null, projectId = null) {
     return request('/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, document_ids: documentIds }),
+      body: JSON.stringify({
+        project_id: projectId,
+        question,
+        document_ids: documentIds,
+      }),
     })
   },
 
-  getChatHistory() {
-    return request('/chat/history')
+  getChatHistory(projectId = null) {
+    return request(`/chat/history${projectQuery(projectId)}`)
   },
 
-  clearChatHistory() {
-    return request('/chat/history', { method: 'DELETE' })
+  clearChatHistory(projectId = null) {
+    return request(`/chat/history${projectQuery(projectId)}`, { method: 'DELETE' })
   },
 
   getSettings() {

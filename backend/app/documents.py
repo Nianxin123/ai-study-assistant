@@ -43,6 +43,7 @@ def build_chunks(parsed: ParsedDocument) -> list[dict]:
 
 def ingest_document(
     *,
+    project_id: str,
     doc_id: str,
     stored_name: str,
     original_name: str,
@@ -55,12 +56,13 @@ def ingest_document(
         conn.execute(
             """
             INSERT INTO documents (
-                id, title, original_name, stored_name, file_type, size_bytes,
-                page_count, char_count, chunk_count, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)
+                id, project_id, title, original_name, stored_name, file_type,
+                size_bytes, page_count, char_count, chunk_count, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)
             """,
             (
                 doc_id,
+                project_id,
                 parsed.title,
                 original_name,
                 stored_name,
@@ -108,7 +110,7 @@ def _document_dict(row) -> dict:
     }
 
 
-def list_documents() -> list[dict]:
+def list_documents(project_id: str) -> list[dict]:
     with database() as conn:
         rows = conn.execute(
             """
@@ -119,8 +121,10 @@ def list_documents() -> list[dict]:
                      ORDER BY c.chunk_index
                      LIMIT 1) AS excerpt
               FROM documents d
+             WHERE d.project_id = ?
              ORDER BY d.created_at DESC
-            """
+            """,
+            (project_id,),
         ).fetchall()
     return [_document_dict(row) for row in rows]
 
@@ -143,8 +147,11 @@ def get_document(doc_id: str) -> dict | None:
     return _document_dict(row) if row else None
 
 
-def get_documents_by_ids(doc_ids: Iterable[str] | None = None) -> list[dict]:
-    docs = list_documents()
+def get_documents_by_ids(
+    doc_ids: Iterable[str] | None = None,
+    project_id: str | None = None,
+) -> list[dict]:
+    docs = list_documents(project_id) if project_id else []
     if not doc_ids:
         return docs
     wanted = set(doc_ids)
@@ -193,15 +200,19 @@ def delete_document(doc_id: str) -> bool:
     return True
 
 
-def document_stats() -> dict:
+def document_stats(project_id: str | None = None) -> dict:
+    where = "WHERE project_id = ?" if project_id else ""
+    params: tuple[str, ...] = (project_id,) if project_id else ()
     with database() as conn:
         row = conn.execute(
-            """
+            f"""
             SELECT COUNT(*) AS documents,
                    COALESCE(SUM(char_count), 0) AS chars,
                    COALESCE(SUM(chunk_count), 0) AS chunks
               FROM documents
-            """
+              {where}
+            """,
+            params,
         ).fetchone()
     return {
         "documents": row["documents"],

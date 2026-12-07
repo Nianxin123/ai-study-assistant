@@ -64,30 +64,32 @@ def _context_blocks(citations: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-def _history_rows(limit: int = 8) -> list[dict]:
+def _history_rows(project_id: str, limit: int = 8) -> list[dict]:
     with database() as conn:
         rows = conn.execute(
             """
             SELECT role, content, created_at
               FROM messages
+             WHERE project_id = ?
              ORDER BY created_at DESC, rowid DESC
              LIMIT ?
             """,
-            (limit,),
+            (project_id, limit),
         ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
 
-def get_history(limit: int = 100) -> list[dict]:
+def get_history(project_id: str, limit: int = 100) -> list[dict]:
     with database() as conn:
         rows = conn.execute(
             """
             SELECT id, role, content, citations_json, mode, created_at
               FROM messages
+             WHERE project_id = ?
              ORDER BY created_at ASC, rowid ASC
              LIMIT ?
             """,
-            (limit,),
+            (project_id, limit),
         ).fetchall()
     messages: list[dict] = []
     for row in rows:
@@ -108,30 +110,37 @@ def get_history(limit: int = 100) -> list[dict]:
     return messages
 
 
-def clear_history() -> None:
+def clear_history(project_id: str) -> None:
     with database() as conn:
-        conn.execute("DELETE FROM messages")
+        conn.execute("DELETE FROM messages WHERE project_id = ?", (project_id,))
 
 
-def _save_exchange(question: str, answer: str, citations: list[dict], mode: str) -> dict:
+def _save_exchange(
+    question: str,
+    answer: str,
+    citations: list[dict],
+    mode: str,
+    project_id: str,
+) -> dict:
     user_id = uuid.uuid4().hex
     assistant_id = uuid.uuid4().hex
     created_at = now_iso()
     with database() as conn:
         conn.execute(
             """
-            INSERT INTO messages (id, role, content, citations_json, mode, created_at)
-            VALUES (?, 'user', ?, '[]', ?, ?)
+            INSERT INTO messages (id, project_id, role, content, citations_json, mode, created_at)
+            VALUES (?, ?, 'user', ?, '[]', ?, ?)
             """,
-            (user_id, question, mode, created_at),
+            (user_id, project_id, question, mode, created_at),
         )
         conn.execute(
             """
-            INSERT INTO messages (id, role, content, citations_json, mode, created_at)
-            VALUES (?, 'assistant', ?, ?, ?, ?)
+            INSERT INTO messages (id, project_id, role, content, citations_json, mode, created_at)
+            VALUES (?, ?, 'assistant', ?, ?, ?, ?)
             """,
             (
                 assistant_id,
+                project_id,
                 answer,
                 json.dumps(citations, ensure_ascii=False),
                 mode,
@@ -365,11 +374,11 @@ def _plan_day_answer(day: dict, label: str, note: str = "") -> str:
     return "\n".join(lines)
 
 
-def _plan_answer(question: str) -> str | None:
+def _plan_answer(question: str, project_id: str) -> str | None:
     kind = _plan_intent(question)
     if not kind:
         return None
-    plan = get_latest_plan()
+    plan = get_latest_plan(project_id)
     if not plan:
         return (
             "你还没有生成学习计划。请打开「学习计划」，点击「生成学习计划」，"
@@ -441,25 +450,31 @@ def _plan_answer(question: str) -> str | None:
     return _plan_day_answer(target, "接下来")
 
 
-def answer_question(question: str, document_ids: list[str] | None = None) -> dict:
+def answer_question(
+    question: str,
+    document_ids: list[str] | None = None,
+    project_id: str | None = None,
+) -> dict:
     question = (question or "").strip()
     if not question:
         raise ChatError("问题不能为空。")
     if len(question) > 3000:
         raise ChatError("问题太长了，请控制在 3000 字以内。")
+    if not project_id:
+        raise ChatError("缺少学习项目。")
 
-    docs = get_documents_by_ids(document_ids)
+    docs = get_documents_by_ids(document_ids, project_id)
     if not docs:
         raise ChatError("请先上传资料，再开始提问。")
     chunks = get_chunks([doc["id"] for doc in docs])
     if not chunks:
         raise ChatError("当前资料中还没有可用文本。")
 
-    plan_answer = _plan_answer(question)
+    plan_answer = _plan_answer(question, project_id)
     if plan_answer is not None:
-        return _save_exchange(question, plan_answer, [], "plan")
+        return _save_exchange(question, plan_answer, [], "plan", project_id)
 
-    history = _history_rows(8)
+    history = _history_rows(project_id, 8)
     search_query = question
     previous_user = next(
         (item["content"] for item in reversed(history) if item["role"] == "user"), ""
@@ -495,4 +510,4 @@ def answer_question(question: str, document_ids: list[str] | None = None) -> dic
     else:
         answer, citations = _local_answer(question, citations)
 
-    return _save_exchange(question, answer.strip(), citations, mode)
+    return _save_exchange(question, answer.strip(), citations, mode, project_id)

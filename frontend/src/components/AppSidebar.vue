@@ -15,8 +15,11 @@ import {
   X,
 } from 'lucide-vue-next'
 import { fileMeta, typeLabel } from '../lib/format'
+import ProjectSwitcher from './ProjectSwitcher.vue'
 
 const props = defineProps({
+  projects: { type: Array, default: () => [] },
+  currentProjectId: { type: String, default: '' },
   documents: { type: Array, default: () => [] },
   stats: { type: Object, default: () => ({}) },
   uploading: { type: Boolean, default: false },
@@ -29,6 +32,9 @@ const emit = defineEmits([
   'pick-files',
   'drop-files',
   'delete-document',
+  'select-project',
+  'create-project',
+  'delete-project',
   'open-settings',
   'close-mobile',
 ])
@@ -133,6 +139,14 @@ function onDrop(event) {
       <i></i>
       <span>{{ new Date().getFullYear() }}</span>
     </div>
+
+    <ProjectSwitcher
+      :projects="projects"
+      :current-project-id="currentProjectId"
+      @select="emit('select-project', $event)"
+      @create="emit('create-project', $event)"
+      @delete="emit('delete-project', $event)"
+    />
 
     <section class="sources-section">
       <div class="sources-heading">
