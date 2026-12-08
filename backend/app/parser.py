@@ -41,16 +41,24 @@ def _normalize_text(value: str) -> str:
     return text.strip()
 
 
+# Office 在用户没有填写标题时会写入这些默认值，它们不能当作资料标题。
+_GENERIC_TITLE_RE = re.compile(
+    r"^(?:powerpoint\s*(?:presentation|演示文稿)?|presentation|演示文稿|"
+    r"幻灯片|slide|untitled|无标题)\s*\d*$",
+    re.IGNORECASE,
+)
+
+
 def _usable_title(raw: str | None, fallback: str) -> str:
     if not raw:
         return fallback
     title = " ".join(str(raw).strip().split())
     if not title:
         return fallback
-    lowered = title.lower()
-    if lowered in {"untitled", "无标题", "powerpoint presentation", "slide 1"}:
-        return fallback
     title = re.sub(r"^microsoft (word|powerpoint)\s*-\s*", "", title, flags=re.I)
+    title = title.strip()
+    if not title or _GENERIC_TITLE_RE.match(title):
+        return fallback
     return title[:120] or fallback
 
 
@@ -263,6 +271,10 @@ def _shape_texts(shape) -> list[str]:
     return texts
 
 
+def _slide_signature(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", text.lower(), flags=re.UNICODE)
+
+
 def _parse_pptx(path: Path, fallback_title: str) -> ParsedDocument:
     try:
         presentation = Presentation(str(path))
@@ -273,7 +285,9 @@ def _parse_pptx(path: Path, fallback_title: str) -> ParsedDocument:
         getattr(presentation.core_properties, "title", None), fallback_title
     )
 
-    sections: list[Section] = []
+    # 很多课件把同一页的动画拆成多张幻灯片，后一页只是在前一页基础上多出几行字。
+    # 先收集逐页文本，再把这种“渐进式”页面合并成一条，避免同一段内容被重复索引。
+    slides: list[dict] = []
     slide_count = len(presentation.slides)
     for index, slide in enumerate(presentation.slides, start=1):
         texts: list[str] = []
@@ -296,10 +310,34 @@ def _parse_pptx(path: Path, fallback_title: str) -> ParsedDocument:
             deduped.append(item)
         if not deduped:
             continue
-        location = f"幻灯片 {index}"
-        if slide_title:
-            location += f" · {slide_title[:80]}"
-        _append_section(sections, location, ["\n".join(deduped)])
+
+        text = "\n".join(deduped)
+        signature = _slide_signature(text)
+        if slides:
+            previous = slides[-1]
+            previous_signature = _slide_signature(previous["text"])
+            if signature and previous_signature and (
+                signature == previous_signature
+                or signature.startswith(previous_signature)
+                or previous_signature.startswith(signature)
+            ):
+                if len(signature) > len(previous_signature):
+                    previous["text"] = text
+                previous["end"] = index
+                continue
+        slides.append(
+            {"start": index, "end": index, "title": slide_title, "text": text}
+        )
+
+    sections: list[Section] = []
+    for item in slides:
+        if item["start"] == item["end"]:
+            location = f"幻灯片 {item['start']}"
+        else:
+            location = f"幻灯片 {item['start']}–{item['end']}"
+        if item["title"]:
+            location += f" · {item['title'][:80]}"
+        _append_section(sections, location, [item["text"]])
 
     if not sections:
         raise ParseError("PowerPoint 中没有提取到可用文字。")

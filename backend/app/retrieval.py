@@ -32,6 +32,29 @@ _CJK_STOPWORDS = {
     "那个",
     "以及",
     "还有",
+    # 问题里的连接词、指代和“第几章”这类提问结构，本身不带主题信息，
+    # 否则会被切成 "这是"、"是第" 之类的二元词，误命中无关页面。
+    "这是",
+    "是第",
+    "第几",
+    "几章",
+    "哪章",
+    "几节",
+    "第几节",
+    "章的",
+    "的内",
+    "内容",
+    "讲一",
+    "讲一下",
+    "并告",
+    "诉我",
+    "我这",
+    "我是",
+    "具体",
+    "需要",
+    "关于",
+    "进行",
+    "一种",
 }
 
 _SUMMARY_INTENTS = (
@@ -66,8 +89,7 @@ def tokenize(text: str) -> list[str]:
             tokens.append(word)
     for run in _CJK_RE.findall(text):
         if len(run) == 1:
-            if run not in _CJK_STOPWORDS:
-                tokens.append(run)
+            # 单个汉字（“的”“了”“第”……）几乎没有检索价值，保留只会放大噪声。
             continue
         for index in range(len(run) - 1):
             bigram = run[index : index + 2]
@@ -123,6 +145,25 @@ def _representative_chunks(chunks: list[dict], limit: int) -> list[dict]:
                     picked.append(chunk)
                     seen.add(id(chunk))
     return picked[:limit]
+
+
+def _shingles(text: str, size: int = 3) -> set[str]:
+    return {text[index : index + size] for index in range(max(0, len(text) - size + 1))}
+
+
+def _is_near_duplicate(left: str, right: str) -> bool:
+    """连续动画页的内容高度重合，只在末尾多出几行标注，按近重复处理。"""
+    if not left or not right:
+        return False
+    shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
+    if len(shorter) >= int(len(longer) * 0.6) and shorter in longer:
+        return True
+    left_shingles = _shingles(left)
+    right_shingles = _shingles(right)
+    if not left_shingles or not right_shingles:
+        return False
+    overlap = len(left_shingles & right_shingles)
+    return overlap / len(left_shingles | right_shingles) >= 0.8
 
 
 def select_context(
@@ -189,12 +230,14 @@ def select_context(
         scored = [item for item in scored if item[0] >= threshold]
 
     picked: list[RetrievedChunk] = []
-    seen_content: set[str] = set()
+    seen_content: list[str] = []
     for score, chunk in scored:
-        signature = normalize_for_match(chunk["content"])[:120]
-        if signature in seen_content:
+        signature = normalize_for_match(chunk["content"])
+        if not signature:
             continue
-        seen_content.add(signature)
+        if any(_is_near_duplicate(signature, seen) for seen in seen_content):
+            continue
+        seen_content.append(signature)
         picked.append(RetrievedChunk(chunk=chunk, score=score))
         if len(picked) >= top_k:
             break
