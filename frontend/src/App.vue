@@ -1,17 +1,21 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   AlertCircle,
   CalendarDays,
   CheckCircle2,
+  ClipboardCheck,
   Info,
   Menu,
   MessageSquareText,
+  Network,
   SlidersHorizontal,
 } from 'lucide-vue-next'
 import AppSidebar from './components/AppSidebar.vue'
 import PlanView from './components/PlanView.vue'
 import ChatView from './components/ChatView.vue'
+import GraphView from './components/GraphView.vue'
+import QuizView from './components/QuizView.vue'
 import PlanDialog from './components/PlanDialog.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import { api } from './lib/api'
@@ -42,12 +46,15 @@ const generatingPlan = ref(false)
 const settingsOpen = ref(false)
 const mobileSidebarOpen = ref(false)
 const fileInput = ref(null)
+const chatViewRef = ref(null)
 const toasts = ref([])
 let toastCounter = 0
 
-const pageTitle = computed(() =>
-  activeTab.value === 'plan' ? '学习计划' : '资料问答',
-)
+const pageTitle = computed(() => {
+  if (activeTab.value === 'graph') return '知识图谱'
+  if (activeTab.value === 'quiz') return '自测练习'
+  return activeTab.value === 'plan' ? '学习计划' : '资料问答'
+})
 const documentCount = computed(() => documents.value.length)
 const sidebarOpenState = computed(() => mobileSidebarOpen.value)
 const currentProject = computed(
@@ -200,6 +207,19 @@ function toastIcon(type) {
 function switchTab(tab) {
   activeTab.value = tab
   mobileSidebarOpen.value = false
+}
+
+function askAboutConcept(payload) {
+  if (!payload?.name) return
+  switchTab('chat')
+  const question = `请结合资料解释「${payload.name}」这个概念，并说明它与其他知识点之间的联系。`
+  nextTick(() => chatViewRef.value?.prefillDraft(question))
+}
+
+function askQuizQuestion(payload) {
+  if (!payload?.prompt) return
+  switchTab('chat')
+  nextTick(() => chatViewRef.value?.ask(payload.prompt))
 }
 
 function requestFiles() {
@@ -446,6 +466,24 @@ function handleSidebarDrop(files) {
             </button>
             <button
               class="view-tab"
+              :class="{ active: activeTab === 'graph' }"
+              type="button"
+              @click="switchTab('graph')"
+            >
+              <Network :size="14" />
+              <span>知识图谱</span>
+            </button>
+            <button
+              class="view-tab"
+              :class="{ active: activeTab === 'quiz' }"
+              type="button"
+              @click="switchTab('quiz')"
+            >
+              <ClipboardCheck :size="14" />
+              <span>自测</span>
+            </button>
+            <button
+              class="view-tab"
               :class="{ active: activeTab === 'chat' }"
               type="button"
               @click="switchTab('chat')"
@@ -479,9 +517,37 @@ function handleSidebarDrop(files) {
           @pick-files="requestFiles"
           @drop-files="handleFiles"
           @open-chat="switchTab('chat')"
+          @open-quiz="switchTab('quiz')"
+        />
+
+        <GraphView
+          v-show="activeTab === 'graph'"
+          :active="activeTab === 'graph'"
+          :project-id="currentProjectId"
+          :documents="documents"
+          :settings="settings"
+          @toast="notify"
+          @pick-files="requestFiles"
+          @open-settings="settingsOpen = true"
+          @ask-concept="askAboutConcept"
+        />
+
+        <QuizView
+          v-show="activeTab === 'quiz'"
+          :active="activeTab === 'quiz'"
+          :project-id="currentProjectId"
+          :documents="documents"
+          :plan="plan"
+          :settings="settings"
+          @toast="notify"
+          @pick-files="requestFiles"
+          @open-settings="settingsOpen = true"
+          @open-plan="openPlanDialog"
+          @ask-question="askQuizQuestion"
         />
 
         <ChatView
+          ref="chatViewRef"
           v-show="activeTab === 'chat'"
           :project-id="currentProjectId"
           :documents="documents"

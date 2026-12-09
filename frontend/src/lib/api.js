@@ -106,8 +106,64 @@ export const api = {
     })
   },
 
+  getGraph(projectId = null) {
+    return request(`/graph${projectQuery(projectId)}`)
+  },
+
+  generateGraph({ projectId = null, documentIds = null } = {}) {
+    return request('/graph/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_id: projectId, document_ids: documentIds }),
+    })
+  },
+
   getChatHistory(projectId = null) {
     return request(`/chat/history${projectQuery(projectId)}`)
+  },
+
+  getQuiz(projectId = null) {
+    return request(`/quiz${projectQuery(projectId)}`)
+  },
+
+  generateQuiz({
+    projectId = null,
+    documentIds = null,
+    count = 5,
+    difficulty = 'medium',
+    questionType = 'short',
+    dayIndex = null,
+    regenerate = false,
+  } = {}) {
+    return request('/quiz/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_id: projectId,
+        document_ids: documentIds,
+        count,
+        difficulty,
+        question_type: questionType,
+        day_index: dayIndex,
+        regenerate,
+      }),
+    })
+  },
+
+  getDayQuiz(dayIndex, projectId = null) {
+    return request(`/quiz/days/${dayIndex}${projectQuery(projectId)}`)
+  },
+
+  gradeQuiz(quizId, answers, projectId = null) {
+    return request(`/quiz/${quizId}/grade`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_id: projectId, answers }),
+    })
+  },
+
+  getQuizAttempt(attemptId, projectId = null) {
+    return request(`/quiz/attempts/${attemptId}${projectQuery(projectId)}`)
   },
 
   clearChatHistory(projectId = null) {

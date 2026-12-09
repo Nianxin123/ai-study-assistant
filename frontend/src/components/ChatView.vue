@@ -181,6 +181,28 @@ function resizeComposer() {
 
 watch(draft, () => nextTick(resizeComposer))
 
+function prefillDraft(text) {
+  draft.value = text
+  nextTick(() => {
+    resizeComposer()
+    composerRef.value?.focus()
+  })
+}
+
+async function ask(text) {
+  const question = String(text || '').trim()
+  if (!question) return
+  if (sending.value) {
+    prefillDraft(question)
+    return
+  }
+  draft.value = question
+  await nextTick()
+  await send(question)
+}
+
+defineExpose({ prefillDraft, ask })
+
 async function handleClear() {
   if (!hasMessages.value || sending.value) return
   if (!clearArmed.value) {

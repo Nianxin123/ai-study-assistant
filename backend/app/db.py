@@ -95,6 +95,21 @@ def _migrate_project_columns(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_quiz_columns(conn: sqlite3.Connection) -> None:
+    """Attach daily-plan metadata to quizzes created before day-based testing."""
+    columns = _column_names(conn, "quizzes")
+    if "plan_id" not in columns:
+        conn.execute("ALTER TABLE quizzes ADD COLUMN plan_id TEXT")
+    if "day_index" not in columns:
+        conn.execute("ALTER TABLE quizzes ADD COLUMN day_index INTEGER")
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_quizzes_day
+            ON quizzes(project_id, plan_id, day_index);
+        """
+    )
+
+
 def init_db() -> None:
     ensure_directories()
     with database() as conn:
@@ -162,11 +177,63 @@ def init_db() -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS knowledge_graphs (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                generated_by TEXT NOT NULL DEFAULT 'local',
+                source_doc_ids TEXT NOT NULL DEFAULT '[]',
+                graph_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_graphs_project
+                ON knowledge_graphs(project_id, updated_at);
+
+            CREATE TABLE IF NOT EXISTS quizzes (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                plan_id TEXT,
+                day_index INTEGER,
+                title TEXT NOT NULL DEFAULT '',
+                difficulty TEXT NOT NULL DEFAULT 'medium',
+                question_count INTEGER NOT NULL DEFAULT 0,
+                question_type TEXT NOT NULL DEFAULT 'short',
+                generated_by TEXT NOT NULL DEFAULT 'local',
+                source_doc_ids TEXT NOT NULL DEFAULT '[]',
+                quiz_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_quizzes_project
+                ON quizzes(project_id, created_at);
+
+            CREATE TABLE IF NOT EXISTS quiz_attempts (
+                id TEXT PRIMARY KEY,
+                quiz_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                score INTEGER NOT NULL DEFAULT 0,
+                max_score INTEGER NOT NULL DEFAULT 100,
+                correct_count INTEGER NOT NULL DEFAULT 0,
+                total_count INTEGER NOT NULL DEFAULT 0,
+                answers_json TEXT NOT NULL DEFAULT '{}',
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_quiz_attempts_quiz
+                ON quiz_attempts(quiz_id, created_at);
+
+            CREATE INDEX IF NOT EXISTS idx_quiz_attempts_project
+                ON quiz_attempts(project_id, created_at);
+
             CREATE INDEX IF NOT EXISTS idx_messages_created
                 ON messages(created_at);
             """
         )
         _migrate_project_columns(conn)
+        _migrate_quiz_columns(conn)
 
 
 def document_file_path(stored_name: str) -> Path:

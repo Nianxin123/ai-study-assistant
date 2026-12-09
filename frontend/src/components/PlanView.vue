@@ -8,6 +8,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Clock3,
   FileText,
   Layers3,
@@ -43,6 +44,7 @@ const emit = defineEmits([
   'pick-files',
   'drop-files',
   'open-chat',
+  'open-quiz',
 ])
 
 const selectedDayIndex = ref(0)
@@ -584,6 +586,21 @@ function typeLabel(type) {
             <p>不追求一次读懂。今天读完、写完、问一个问题，就已经在向前。</p>
           </div>
         </aside>
+      </section>
+
+      <section class="quiz-entry">
+        <div class="quiz-entry-copy">
+          <span class="eyebrow">DAILY SELF CHECK</span>
+          <h3>今天学的内容，用一套自测题检验一下。</h3>
+          <p>
+            每一天都有对应的自测题，围绕当天的学习目标出题。完成的测试会记录最高分，还没测过的日子会标记为待测试。
+          </p>
+        </div>
+        <button class="primary-button quiz-entry-button" type="button" @click="emit('open-quiz')">
+          <ClipboardCheck :size="15" />
+          去自测
+          <ArrowRight :size="14" />
+        </button>
       </section>
     </div>
   </div>
@@ -2098,6 +2115,42 @@ function typeLabel(type) {
   line-height: 1.8;
 }
 
+.quiz-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  margin-top: 34px;
+  padding: 26px 32px;
+  border: 1px solid rgba(184, 71, 45, 0.2);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 92% 0%, rgba(184, 71, 45, 0.09), transparent 42%),
+    linear-gradient(135deg, rgba(255, 252, 244, 0.9), rgba(246, 238, 223, 0.7));
+  box-shadow: var(--shadow-sm);
+}
+
+.quiz-entry-copy h3 {
+  margin-top: 5px;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: clamp(18px, 2vw, 23px);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.quiz-entry-copy p {
+  max-width: 640px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.85;
+}
+
+.quiz-entry-button {
+  flex: 0 0 auto;
+}
+
 .spin {
   animation: spin 1s linear infinite;
 }
@@ -2322,6 +2375,18 @@ function typeLabel(type) {
 
   .day-pager {
     margin-top: 20px;
+  }
+
+  .quiz-entry {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 24px;
+    padding: 21px 19px;
+  }
+
+  .quiz-entry-button {
+    width: 100%;
   }
 
   .paper-stack {

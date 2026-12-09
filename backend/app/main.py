@@ -28,6 +28,7 @@ from .config import (
     save_ai_settings,
 )
 from .db import init_db
+from .graph import GraphError, generate_graph, get_graph_state
 from .documents import (
     build_chunks,
     delete_document,
@@ -42,6 +43,15 @@ from .planner import (
     get_latest_plan,
     plan_progress,
     toggle_task,
+)
+from .quiz import (
+    QuizAnswer,
+    QuizError,
+    generate_quiz,
+    get_attempt_bundle,
+    get_day_quiz_state,
+    get_quiz_state,
+    grade_quiz,
 )
 from .projects import (
     ProjectError,
@@ -97,10 +107,35 @@ class TaskUpdateIn(BaseModel):
     completed: bool
 
 
+class GraphGenerateIn(BaseModel):
+    project_id: Optional[str] = None
+    document_ids: Optional[list[str]] = None
+
+
 class ChatIn(BaseModel):
     project_id: Optional[str] = None
     question: str = Field(min_length=1, max_length=3000)
     document_ids: Optional[list[str]] = None
+
+
+class QuizGenerateIn(BaseModel):
+    project_id: Optional[str] = None
+    document_ids: Optional[list[str]] = None
+    count: int = Field(default=5, ge=3, le=20)
+    difficulty: str = Field(default="medium")
+    question_type: str = Field(default="short")
+    day_index: Optional[int] = Field(default=None, ge=1)
+    regenerate: bool = False
+
+
+class QuizAnswerIn(BaseModel):
+    question_id: str = Field(min_length=1, max_length=40)
+    answer: str = Field(default="", max_length=2000)
+
+
+class QuizGradeIn(BaseModel):
+    project_id: Optional[str] = None
+    answers: list[QuizAnswerIn] = Field(default_factory=list)
 
 
 class SettingsIn(BaseModel):
@@ -286,6 +321,100 @@ def update_task(plan_id: str, task_id: str, payload: TaskUpdateIn):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     done, total = plan_progress(plan)
     return {"plan": plan, "progress": {"done": done, "total": total}}
+
+
+@app.get(f"{API_PREFIX}/graph")
+def knowledge_graph(project_id: Optional[str] = Query(default=None)):
+    return get_graph_state(_project_id(project_id))
+
+
+@app.post(f"{API_PREFIX}/graph/generate")
+async def rebuild_knowledge_graph(payload: GraphGenerateIn):
+    pid = _project_id(payload.project_id)
+    try:
+        graph = await run_in_threadpool(
+            generate_graph,
+            project_id=pid,
+            document_ids=payload.document_ids,
+        )
+    except GraphError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to generate knowledge graph")
+        raise HTTPException(
+            status_code=500, detail="知识图谱生成失败，请稍后重试。"
+        ) from exc
+    return {"graph": graph, "stale": False}
+
+
+@app.get(f"{API_PREFIX}/quiz")
+def quiz_state(project_id: Optional[str] = Query(default=None)):
+    return get_quiz_state(_project_id(project_id))
+
+
+@app.get(f"{API_PREFIX}/quiz/days/{{day_index}}")
+def day_quiz_state(
+    day_index: int,
+    project_id: Optional[str] = Query(default=None),
+):
+    if day_index < 1:
+        raise HTTPException(status_code=400, detail="天数需要从 1 开始。")
+    return get_day_quiz_state(_project_id(project_id), day_index)
+
+
+@app.post(f"{API_PREFIX}/quiz/generate")
+async def create_quiz(payload: QuizGenerateIn):
+    pid = _project_id(payload.project_id)
+    try:
+        quiz = await run_in_threadpool(
+            generate_quiz,
+            project_id=pid,
+            document_ids=payload.document_ids,
+            count=payload.count,
+            difficulty=payload.difficulty,
+            question_type=payload.question_type,
+            day_index=payload.day_index,
+            regenerate=payload.regenerate,
+        )
+    except QuizError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to generate quiz")
+        raise HTTPException(status_code=500, detail="自测题生成失败，请稍后重试。") from exc
+    return {"quiz": quiz}
+
+
+@app.post(f"{API_PREFIX}/quiz/{{quiz_id}}/grade")
+async def grade_quiz_endpoint(quiz_id: str, payload: QuizGradeIn):
+    pid = _project_id(payload.project_id)
+    answers = [
+        QuizAnswer(question_id=item.question_id, answer=item.answer)
+        for item in payload.answers
+    ]
+    try:
+        attempt = await run_in_threadpool(
+            grade_quiz,
+            quiz_id,
+            answers=answers,
+            project_id=pid,
+        )
+    except QuizError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to grade quiz")
+        raise HTTPException(status_code=500, detail="自动批改失败，请稍后重试。") from exc
+    return {"attempt": attempt}
+
+
+@app.get(f"{API_PREFIX}/quiz/attempts/{{attempt_id}}")
+def quiz_attempt(
+    attempt_id: str,
+    project_id: Optional[str] = Query(default=None),
+):
+    bundle = get_attempt_bundle(attempt_id, _project_id(project_id))
+    if not bundle:
+        raise HTTPException(status_code=404, detail="没有找到这次练习记录。")
+    return bundle
 
 
 @app.post(f"{API_PREFIX}/chat")

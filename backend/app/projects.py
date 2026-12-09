@@ -123,6 +123,11 @@ def delete_project(project_id: str) -> bool:
         conn.execute("DELETE FROM documents WHERE project_id = ?", (project_id,))
         conn.execute("DELETE FROM plans WHERE project_id = ?", (project_id,))
         conn.execute("DELETE FROM messages WHERE project_id = ?", (project_id,))
+        conn.execute(
+            "DELETE FROM knowledge_graphs WHERE project_id = ?", (project_id,)
+        )
+        conn.execute("DELETE FROM quiz_attempts WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM quizzes WHERE project_id = ?", (project_id,))
         conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     for stored_name in stored_names:
         try:
